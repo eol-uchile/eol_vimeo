@@ -5,18 +5,10 @@ require(
         "js/views/video/transcripts/editor"
     ],
     function(doc, $, Editor) {
-        // extractVimeoIdFromUrl y getVimeoThumb vienen de eol_vimeo_poster.js
-        const utils = window.EolVimeoUtils;
-
         var config = JSON.parse(document.getElementById("basic-vimeo-config").textContent);
-        var html_id = config.htmlId;
+        var html_id = config.htmlId; // this is block_id hash
         var tabName = config.tabName;
-        var edx_selected_video_id = config.edx_selected_video_id;
         var eol_video_list = config.eol_video_list;
-
-        // edx_video_id de los videos subidos por eol_vimeo (relación antigua con edxval)
-        var eol_edx_video_ids = eol_video_list.map(function (video) { return video.edx_video_id; });
-
         var transcripts = new Editor({el: $('#editor-tab-'+html_id).find('.basic_metadata_edit')});
         var storage = TabsEditingDescriptor.getStorage();
 
@@ -55,29 +47,7 @@ require(
             view.model.changed.value = value;
             transcripts.handleFieldChanged();
         }
-
-        // Video seleccionado actualmente:
-        // 1. por url en html5_sources (relacion nueva)
-        // 2. por edx_video_id (bloques aún no migrados)
-        function getSelectedVideo() {
-            const current_sources = video_url_view.model.get('value') || [];
-            let selected = eol_video_list.find(function (video) {
-                return video.url_vimeo && current_sources.indexOf(video.url_vimeo) !== -1;
-            });
-            if (!selected && edx_selected_video_id) {
-                selected = eol_video_list.find(function (video) {
-                    return video.edx_video_id === edx_selected_video_id;
-                });
-            }
-            return selected;
-        }
-
-        function getVideoByEdxId(edx_video_id) {
-            return eol_video_list.find(function (video) {
-                return video.edx_video_id === edx_video_id;
-            });
-        }
-
+        
         // create html thumbnail start as hide
         thumbnail_editor_html = `
         <li class="field comp-setting-entry metadata_entry is-set" id="eol-update-thumbnail-${html_id}-container" style="display: none;">
@@ -119,26 +89,29 @@ require(
         `);
 
         // Create video options (the value is only used inside the selector, it is not saved in the block)
-        const selected_video = getSelectedVideo();
+        var selected_video_url = null
+        var isSelected = false
         eol_video_list.forEach(video => {
-            const isSelected = selected_video !== undefined && video.edx_video_id === selected_video.edx_video_id;
+            isSelected = video_url_view.model.get('value').includes(video.url_vimeo);  // isSelected is true if the video url is in html5_sources
+            if (isSelected){
+                selected_video_url = video.url_video;
+            }
             $(`#eol-video-${html_id}`).append(
                 $('<option>', {
-                    value: video.edx_video_id,
+                    value: video.url_vimeo,
                     selected: isSelected
                 }).text(video.display_name)
             );
         });
-        if (selected_video) {
+        if (selected_video_url) {
             thumbnail_editor_container.show();
-            thumbnail_editor_container.find(`#eol-update-${html_id}`).attr('data-vimeoid', utils.extractVimeoIdFromUrl(selected_video.url_vimeo));
-            video_url_input.val(selected_video.url_vimeo);
+            video_url_input.val(selected_video_url);
             video_url_input.prop('readonly', true);
         }
 
         // Detect change in video selector
         $('#eol-video-' + html_id).on('change', function(e) {
-            const video = getVideoByEdxId(e.target.value);
+            const video = eol_video_list.find(function (video) {return video.url_vimeo === e.target.value;});
             const video_url = video ? video.url_vimeo : '';
 
             // Show or hide the update thumbnail button and lock the video url input when a video is selected
@@ -150,15 +123,26 @@ require(
                 video_url_input.prop('readonly', false);
                 thumbnail_editor_container.hide();
             }
-            // Update the data-vimeoid attribute of the update thumbnail button with the selected Vimeo ID
-            thumbnail_editor_container.find(`#eol-update-${html_id}`).attr('data-vimeoid', utils.extractVimeoIdFromUrl(video_url));
 
             // Save the vimeo url in html5_sources (video_url field)
             video_url_input.val(video_url);
             video_url_input.trigger('change');
             setFieldValue(video_url_view, video_url ? [video_url] : []);
-        });
+        })
         
+
+        // Thumbnail update
+        // TODO: move thumbnail update logic to the video upload view
+
+        // extractVimeoIdFromUrl come from eol_vimeo_poster.js
+        const utils = window.EolVimeoUtils;
+
+        // Show the update thumbnail button if the current video is from Vimeo
+        const current_url = video_url_view.model.get('value')[0];
+        if (current_url && utils.extractVimeoIdFromUrl(current_url)) {
+            thumbnail_editor_container.show();
+        }
+
         function updateVimeoThumb(vimeo_id) {
             if (!vimeo_id) {return Promise.resolve('');}
             const options = {
@@ -171,13 +155,13 @@ require(
                 .then(function (data) { return data.result === 'success'; })
                 .catch(function () { return ''; });
         }
+        
         // Add update thumbnail function: forces the refresh from Vimeo and saves it in EolVimeoVideo
         $('#eol-update-' + html_id).bind('click', function(e) {
-            const button = e.currentTarget;
+            const vimeo_id = utils.extractVimeoIdFromUrl(video_url_view.model.get('value').at(0));
             $('#ui-loading-update').show();
             $('#eol-update-response').text('');
-            button.disabled = true;
-            updateVimeoThumb(button.dataset.vimeoid).then(function (success) {
+            updateVimeoThumb(vimeo_id).then(function (success) {
                 if (success) {
                     $('#eol-update-response').text(gettext("Update thumbnail from Vimeo"));
                 }
@@ -185,7 +169,6 @@ require(
                     $('#eol-update-response').text(gettext("There was an error updating the thumbnail."));
                 }
                 $('#ui-loading-update').hide();
-                button.disabled = false;
             });
         });
     }
