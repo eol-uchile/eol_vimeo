@@ -156,29 +156,7 @@ def get_video_vimeo(id_video):
     except Exception as e:
         logger.exception('EolVimeo - Exception: %s' % str(e))
         return {}
-
-def update_image(edx_video_id, course_key):
-    """
-        Update video picture from vimeo
-    """
-    video_vimeo = EolVimeoVideo.objects.get(edx_video_id=edx_video_id, course_key=course_key)
-    client = get_client_vimeo()
-    if client is None:
-        return {'result':'error', 'error':'Credentials are not defined'}
-    try:
-        response = client.get('/videos/{}'.format(video_vimeo.vimeo_video_id), params={"fields": "pictures"})
-        if response.status_code == 200:
-            data = response.json()
-            video_vimeo.url_picture = data['pictures']['base_link']
-            video_vimeo.save()
-            return {'result':'success'}
-        else:
-            logger.info('EolVimeo - The video does not exists, id_video_vimeo:{}, response: {}'.format(edx_video_id, response.text))
-            return {'result':'error', 'error':'The video does not exists'}
-    except Exception as e:
-        logger.exception('EolVimeo - Exception: %s' % str(e))
-        return {'result':'error', 'error':'Error update video picture'}
-
+    
 def move_to_folder(id_video, id_folder):
     """
         Check if main folder exists in vimeo to move the video there
@@ -413,6 +391,7 @@ def update_video_vimeo(course_id=None):
                         quality_video = get_link_video(video_data)
                         now = timezone.now()
                         video_name = video_data['name'].replace('{}_'.format(str(video.course_key)), '')
+                        video.title = video_name[:255]
                         if quality_video is not None:
                             if quality_video['quality'] == 'hls':
                                 status_video = 'upload_completed'
@@ -467,3 +446,16 @@ def update_video_vimeo(course_id=None):
                     update_video_status(video.edx_video_id, 'upload_failed')
     else:
         logger.info('EolVimeo - Credentials are not defined')
+
+def get_eol_videos_vimeo( course_key ):
+    """
+        Get a list of vimeo videos, only with status upload_completed
+    """
+    if not validate_course(str(course_key)):
+        logger.info('EolVimeo - Invalid CourseKey course_key: {}.'.format(course_key))
+        return []
+    video_list = []
+    vimeo_list = EolVimeoVideo.objects.filter(course_key=course_key, status='upload_completed').values('title', 'url_vimeo')
+    for video in vimeo_list:
+        video_list.append({'display_name': video['title'], 'url_vimeo':video['url_vimeo']})
+    return video_list
