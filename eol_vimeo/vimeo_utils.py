@@ -391,6 +391,7 @@ def update_video_vimeo(course_id=None):
                         quality_video = get_link_video(video_data)
                         now = timezone.now()
                         video_name = video_data['name'].replace('{}_'.format(str(video.course_key)), '')
+                        video.title = video_name[:255]
                         if quality_video is not None:
                             if quality_video['quality'] == 'hls':
                                 status_video = 'upload_completed'
