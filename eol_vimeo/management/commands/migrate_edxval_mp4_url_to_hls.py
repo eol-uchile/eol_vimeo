@@ -10,6 +10,7 @@ import csv
 from datetime import datetime
 import logging
 import os
+import sys
 import time
 
 # Installed packages (via pip)
@@ -24,6 +25,11 @@ from eol_vimeo.models import EolVimeoVideo
 from eol_vimeo.vimeo_utils import get_video_vimeo, get_link_video
 
 logger = logging.getLogger(__name__)
+
+# Flush immediately
+os.environ["PYTHONUNBUFFERED"] = "1"
+sys.stdout = os.fdopen(sys.stdout.fileno(), 'w', 1)
+sys.stderr = os.fdopen(sys.stderr.fileno(), 'w', 1)
 
 def get_hls_link(video_data):
     """
@@ -44,18 +50,18 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         dry_run = options['dry_run']
 
-        mode = 'DRY RUN' if dry_run else 'REAL EXECUTION'
-        self.stdout.write('=== migrate_edxval_mp4_url_to_hls [{}] ==='.format(mode))
+        mode = 'DRYRUN' if dry_run else 'REALEXECUTION'
+        sys.stdout.write('=== migrate_edxval_mp4_url_to_hls [{}] ===\n'.format(mode))
 
         # Schema length limit for url field in model EncodedVideo
         encoded_max_length = EncodedVideo._meta.get_field('url').max_length
-        self.stdout.write('Max length EncodedVideo.url: {}'.format(encoded_max_length))
+        sys.stdout.write('Max length EncodedVideo.url: {}\n'.format(encoded_max_length))
 
         # Videos uploaded by eol_vimeo with a valid Vimeo id
         eol_vimeo_videos = {eol_vimeo_video.edx_video_id: eol_vimeo_video for eol_vimeo_video in EolVimeoVideo.objects.exclude(vimeo_video_id='')}
-        self.stdout.write('Videos on EolVimeoVideo with vimeo_video_id: {}'.format(len(eol_vimeo_videos)))
+        sys.stdout.write('Videos on EolVimeoVideo with vimeo_video_id: {}\n'.format(len(eol_vimeo_videos)))
         if not eol_vimeo_videos:
-            self.stdout.write(self.style.WARNING('There are no videos from EolVimeoVideo to modify.'))
+            sys.stdout.write(self.style.WARNING('There are no videos from EolVimeoVideo to modify.')+"\n")
             return
 
         # The URL is stored in EncodedVideo model, which is filtered through its fk to Video model to match by edx_video_id.
@@ -65,10 +71,10 @@ class Command(BaseCommand):
                         .select_related('video')
                         .order_by('id'))
         total = len(encoded_videos)
-        self.stdout.write('EncodedVideo with non HLS URLs found: {}'.format(total))
+        sys.stdout.write('EncodedVideo with non HLS URLs found: {}\n'.format(total))
 
         if total == 0:
-            self.stdout.write(self.style.SUCCESS('There are no URLs to migrate. The migration has already been applied or is not necessary.'))
+            sys.stdout.write(self.style.SUCCESS('There are no URLs to migrate. The migration has already been applied or is not necessary.')+"\n")
             return
 
         updated = 0
@@ -103,17 +109,17 @@ class Command(BaseCommand):
                 if hls_link is False:
                     no_response += 1
                     status = 'no_response'
-                    self.stdout.write(self.style.WARNING('  Video without API Vimeo response: id={} video={} vimeo_id={}'.format(encoded.id, edx_video_id, vimeo_id)))
+                    sys.stdout.write(self.style.WARNING('  Video without API Vimeo response: id={} video={} vimeo_id={}'.format(encoded.id, edx_video_id, vimeo_id))+"\n")
                 elif hls_link is None:
                     no_hls += 1
                     status = 'no_hls'
-                    self.stdout.write(self.style.WARNING('  Video without HLS link: id={} video={} vimeo_id={}'.format(encoded.id, edx_video_id, vimeo_id)))
+                    sys.stdout.write(self.style.WARNING('  Video without HLS link: id={} video={} vimeo_id={}'.format(encoded.id, edx_video_id, vimeo_id))+"\n")
                 elif len(hls_link) > encoded_max_length:
                     too_long += 1
                     status = 'too_long'
-                    self.stdout.write(self.style.WARNING('  Url longer than encoded_max_length: id={} video={} vimeo_id={} length={}'.format(encoded.id, edx_video_id, vimeo_id, len(hls_link))))
+                    sys.stdout.write(self.style.WARNING('  Url longer than encoded_max_length: id={} video={} vimeo_id={} length={}'.format(encoded.id, edx_video_id, vimeo_id, len(hls_link)))+"\n")
                 else:
-                    self.stdout.write('  id={} video={}\n    {}\n    -> {}'.format(encoded.id, edx_video_id, encoded.url, hls_link))
+                    sys.stdout.write('  id={} video={}\n    {}\n    -> {}\n'.format(encoded.id, edx_video_id, encoded.url, hls_link))
 
                     if dry_run:
                         updated += 1
@@ -136,31 +142,31 @@ class Command(BaseCommand):
                             errors += 1
                             status = 'error'
                             logger.exception('Error migrating to HLS EncodedVideo id={}'.format(encoded.id))
-                            self.stdout.write(self.style.ERROR('  Error in id={} video={}: {}'.format(encoded.id, edx_video_id, e)))
+                            sys.stdout.write(self.style.ERROR('  Error in id={} video={}: {}'.format(encoded.id, edx_video_id, e))+"\n")
                 writer.writerows([{'encoded_id': encoded.id, 'edx_video_id': edx_video_id, 'eol_vimeo_video_id': eol_vimeo_video.id, 'vimeo_id': vimeo_id, 'old_url': encoded.url, 'new_url': hls_link or '', 'status': status}]) # Writes each row directly with append to the csv file
-                self.stdout.write(self.style.WARNING('Row written to csv {}.'.format(csv_path)))
+                sys.stdout.write(self.style.WARNING('Row written to csv {}.'.format(csv_path))+"\n")
                 if (index+1) % 50 == 0:
-                    self.stdout.write('  Progress: {}/{} (updated={})'.format((index+1), total, updated))
+                    sys.stdout.write('  Progress: {}/{} (updated={})\n'.format((index+1), total, updated))
             completed = True
         finally:
             # Runs on success, on any exception and on Ctrl+C. Always save what was processed so far
             if not completed:
-                self.stderr.write(self.style.ERROR('Process interrupted after {}/{} videos.'.format(updated+unchanged, total)))
+                sys.stderr.write(self.style.ERROR('Process interrupted after {}/{} videos.'.format(updated+unchanged, total))+"\n")
             if csv_path:
-                self.stdout.write('CSV backup written to: {}'.format(csv_path))
+                sys.stdout.write('CSV backup written to: {}\n'.format(csv_path))
             else:
-                self.stderr.write(self.style.ERROR('Could not write CSV backup.'))
+                sys.stderr.write(self.style.ERROR('Could not write CSV backup.')+"\n")
         csv_file.close()
         skipped = no_response + no_hls + too_long
-        self.stdout.write('=== Summary ===')
-        self.stdout.write('  {}: {}'.format('Would update' if dry_run else 'Updated', updated))
-        self.stdout.write('  No changes (URL changed concurrently): {}'.format(unchanged))
-        self.stdout.write('  Omitted: {} (no response={}, no HLS={}, too long={})'.format(skipped, no_response, no_hls, too_long))
-        self.stdout.write('  Errors: {}'.format(errors))
+        sys.stdout.write('=== Summary ===\n')
+        sys.stdout.write('  {}: {}\n'.format('Would update' if dry_run else 'Updated', updated))
+        sys.stdout.write('  No changes (URL changed concurrently): {}\n'.format(unchanged))
+        sys.stdout.write('  Omitted: {} (no response={}, no HLS={}, too long={})\n'.format(skipped, no_response, no_hls, too_long))
+        sys.stdout.write('  Errors: {}\n'.format(errors))
 
         if dry_run:
-            self.stdout.write(self.style.SUCCESS('[DRY RUN] No writes performed. The database was not modified.'))
+            sys.stdout.write(self.style.SUCCESS('[DRY RUN] No writes performed. The database was not modified.\n'))
         elif errors or skipped:
-            self.stdout.write(self.style.WARNING('Migration completed with comments. Review the specified records. Re-running will retry only pending URLs.'))
+            sys.stdout.write(self.style.WARNING('Migration completed with comments. Review the specified records. Re-running will retry only pending URLs.\n'))
         else:
-            self.stdout.write(self.style.SUCCESS('Migration completed successfully.'))
+            sys.stdout.write(self.style.SUCCESS('Migration completed successfully.\n'))

@@ -145,6 +145,7 @@ require(
         // Add update thumbnail function: forces the refresh from Vimeo and saves it in EolVimeoVideo
         $('#eol-update-' + html_id).bind('click', function(e) {
             const vimeo_id = utils.extractVimeoIdFromUrl(video_url_view.model.get('value').at(0));
+            const button = e.currentTarget;
             $('#ui-loading-update').show();
             $('#eol-update-response').text('');
             button.disabled = true;
